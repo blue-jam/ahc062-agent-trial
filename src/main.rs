@@ -1,5 +1,22 @@
 use proconio::{fastout, input};
 
+const TRIPLET_PERMS: [[usize; 3]; 6] = [
+    [0, 1, 2],
+    [0, 2, 1],
+    [1, 0, 2],
+    [1, 2, 0],
+    [2, 0, 1],
+    [2, 1, 0],
+];
+const START_CONN_ROWS: [usize; 3] = [1, 2, 0];
+const END_CONN_ROWS: [usize; 3] = [1, 0, 2];
+const START_GADGET_A: [(usize, usize); 5] = [(0, 0), (1, 0), (2, 0), (2, 1), (1, 2)];
+const START_GADGET_B: [(usize, usize); 3] = [(2, 2), (1, 1), (0, 1)];
+const START_GADGET_C: [(usize, usize); 1] = [(0, 2)];
+const END_GADGET_A: [(usize, usize); 5] = [(1, 0), (0, 1), (0, 2), (1, 2), (2, 2)];
+const END_GADGET_B: [(usize, usize); 3] = [(2, 1), (1, 1), (0, 0)];
+const END_GADGET_C: [(usize, usize); 1] = [(2, 0)];
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Point {
     i: usize,
@@ -23,6 +40,13 @@ impl Output {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Phase {
+    Down1 = 0,
+    Up = 1,
+    Down2 = 2,
+}
+
 #[fastout]
 fn main() {
     input! {
@@ -35,17 +59,55 @@ fn main() {
 }
 
 fn solve(input: &Input) -> Output {
-    let path = build_pair_zigzag_path(input);
+    let path = build_triplet_roundtrip_path(input);
     debug_assert!(score_path(input, &path) >= 0);
     debug_assert!(is_valid_tour(input.n, &path));
     Output { ps: path }
 }
 
-fn build_pair_zigzag_path(input: &Input) -> Vec<Point> {
+fn build_triplet_roundtrip_path(input: &Input) -> Vec<Point> {
     let n = input.n;
-    assert!(n % 2 == 0);
+    assert!(n >= 8);
+    let triplet_count = n / 3;
+    let rem = n % 3;
+    assert!(rem != 1, "n % 3 == 1 is not supported");
+
+    let band_states: Vec<_> = (0..triplet_count)
+        .map(|band_idx| optimize_triplet_band(input, band_idx, triplet_count))
+        .collect();
+
     let mut path = Vec::with_capacity(n * n);
-    build_even_pair(&mut path, input, input.n / 2, 0, 0);
+    for band_idx in 0..triplet_count {
+        append_triplet_phase(
+            &mut path,
+            input.n,
+            band_idx,
+            &band_states[band_idx],
+            Phase::Down1,
+        );
+    }
+    for band_idx in (0..triplet_count).rev() {
+        append_triplet_phase(
+            &mut path,
+            input.n,
+            band_idx,
+            &band_states[band_idx],
+            Phase::Up,
+        );
+    }
+    for band_idx in 0..triplet_count {
+        append_triplet_phase(
+            &mut path,
+            input.n,
+            band_idx,
+            &band_states[band_idx],
+            Phase::Down2,
+        );
+    }
+
+    if rem == 2 {
+        append_tail_pair(&mut path, input.n, triplet_count * 3, triplet_count);
+    }
 
     if path.len() != n * n {
         panic!("unexpected path length: {} vs {}", path.len(), n * n);
@@ -53,132 +115,232 @@ fn build_pair_zigzag_path(input: &Input) -> Vec<Point> {
     path
 }
 
-fn build_even_pair(
-    path: &mut Vec<Point>,
+fn optimize_triplet_band(input: &Input, band_idx: usize, band_count: usize) -> Vec<usize> {
+    let n = input.n;
+    let w = n - 6;
+    let row_base = band_idx * 3;
+    let oriented_cols = oriented_cols(n, band_idx % 2 == 0);
+    let neg_inf = i64::MIN / 4;
+    let mut dp = vec![vec![neg_inf; TRIPLET_PERMS.len()]; w];
+    let mut prev = vec![vec![usize::MAX; TRIPLET_PERMS.len()]; w];
+
+    for state in 0..TRIPLET_PERMS.len() {
+        let perm = TRIPLET_PERMS[state];
+        if !is_start_state_ok(perm) {
+            continue;
+        }
+        dp[0][state] = triplet_column_gain(
+            input,
+            row_base,
+            &oriented_cols,
+            band_idx,
+            band_count,
+            0,
+            perm,
+        );
+    }
+
+    for x in 1..w {
+        for state in 0..TRIPLET_PERMS.len() {
+            let perm = TRIPLET_PERMS[state];
+            let gain = triplet_column_gain(
+                input,
+                row_base,
+                &oriented_cols,
+                band_idx,
+                band_count,
+                x,
+                perm,
+            );
+            for prev_state in 0..TRIPLET_PERMS.len() {
+                if dp[x - 1][prev_state] == neg_inf {
+                    continue;
+                }
+                if !is_triplet_transition_ok(TRIPLET_PERMS[prev_state], perm) {
+                    continue;
+                }
+                let cand = dp[x - 1][prev_state] + gain;
+                if cand > dp[x][state] {
+                    dp[x][state] = cand;
+                    prev[x][state] = prev_state;
+                }
+            }
+        }
+    }
+
+    let mut best_state = usize::MAX;
+    let mut best_score = neg_inf;
+    for state in 0..TRIPLET_PERMS.len() {
+        if !is_end_state_ok(TRIPLET_PERMS[state]) {
+            continue;
+        }
+        if dp[w - 1][state] > best_score {
+            best_score = dp[w - 1][state];
+            best_state = state;
+        }
+    }
+    assert!(best_state != usize::MAX, "triplet band DP failed");
+
+    let mut states = vec![0; w];
+    let mut cur = best_state;
+    for x in (0..w).rev() {
+        states[x] = cur;
+        if x > 0 {
+            cur = prev[x][cur];
+        }
+    }
+    states
+}
+
+fn is_start_state_ok(perm: [usize; 3]) -> bool {
+    (0..3).all(|phase| perm[phase].abs_diff(START_CONN_ROWS[phase]) <= 1)
+}
+
+fn is_end_state_ok(perm: [usize; 3]) -> bool {
+    (0..3).all(|phase| perm[phase].abs_diff(END_CONN_ROWS[phase]) <= 1)
+}
+
+fn triplet_column_gain(
     input: &Input,
-    pair_count: usize,
-    pair_idx: usize,
-    left: usize,
+    row_base: usize,
+    oriented_cols: &[usize],
+    band_idx: usize,
+    band_count: usize,
+    x: usize,
+    perm: [usize; 3],
+) -> i64 {
+    let n = input.n as i64;
+    let band_count = band_count as i64;
+    let band_idx = band_idx as i64;
+    let w = (input.n - 6) as i64;
+    let col = oriented_cols[3 + x];
+    let x = x as i64;
+
+    let len_a = n + 4;
+    let len_b = n;
+    let len_c = n - 4;
+
+    let base_a = band_idx * len_a;
+    let base_b = band_count * len_a + (band_count - 1 - band_idx) * len_b;
+    let base_c = band_count * (len_a + len_b) + band_idx * len_c;
+
+    let time_a = base_a + START_GADGET_A.len() as i64 + x;
+    let time_b = base_b + END_GADGET_B.len() as i64 + (w - 1 - x);
+    let time_c = base_c + START_GADGET_C.len() as i64 + x;
+
+    input.a[row_base + perm[0]][col] * time_a
+        + input.a[row_base + perm[1]][col] * time_b
+        + input.a[row_base + perm[2]][col] * time_c
+}
+
+fn is_triplet_transition_ok(prev: [usize; 3], next: [usize; 3]) -> bool {
+    (0..3).all(|k| prev[k].abs_diff(next[k]) <= 1)
+}
+
+fn append_triplet_phase(
+    path: &mut Vec<Point>,
+    n: usize,
+    band_idx: usize,
+    states: &[usize],
+    phase: Phase,
 ) {
-    let n = pair_count * 2;
-    let top = pair_idx * 2;
-    let bottom = top + 1;
-    let right = n - 1;
-
-    if left == 1 {
-        path.push(Point { i: top, j: 1 });
-        for j in 2..right.saturating_sub(1) {
-            path.push(low_point(input, top, j));
+    let row_base = band_idx * 3;
+    let oriented_cols = oriented_cols(n, band_idx % 2 == 0);
+    match phase {
+        Phase::Down1 => {
+            append_start_gadget(path, row_base, &oriented_cols, &START_GADGET_A);
+            for (x, &state) in states.iter().enumerate() {
+                let perm = TRIPLET_PERMS[state];
+                path.push(Point {
+                    i: row_base + perm[0],
+                    j: oriented_cols[3 + x],
+                });
+            }
+            append_end_gadget(path, row_base, &oriented_cols, &END_GADGET_A);
         }
-    } else {
-        for j in 0..right.saturating_sub(1) {
-            path.push(low_point(input, top, j));
+        Phase::Up => {
+            append_end_gadget(path, row_base, &oriented_cols, &END_GADGET_B);
+            for (x, &state) in states.iter().enumerate().rev() {
+                let perm = TRIPLET_PERMS[state];
+                path.push(Point {
+                    i: row_base + perm[1],
+                    j: oriented_cols[3 + x],
+                });
+            }
+            append_start_gadget(path, row_base, &oriented_cols, &START_GADGET_B);
+        }
+        Phase::Down2 => {
+            append_start_gadget(path, row_base, &oriented_cols, &START_GADGET_C);
+            for (x, &state) in states.iter().enumerate() {
+                let perm = TRIPLET_PERMS[state];
+                path.push(Point {
+                    i: row_base + perm[2],
+                    j: oriented_cols[3 + x],
+                });
+            }
+            append_end_gadget(path, row_base, &oriented_cols, &END_GADGET_C);
         }
     }
-    path.push(Point { i: top, j: right - 1 });
-    path.push(Point { i: top, j: right });
-    path.push(Point {
-        i: bottom,
-        j: right,
-    });
+}
 
-    if pair_idx + 1 == pair_count {
+fn append_start_gadget(
+    path: &mut Vec<Point>,
+    row_base: usize,
+    oriented_cols: &[usize],
+    local_path: &[(usize, usize)],
+) {
+    for &(r, c) in local_path {
         path.push(Point {
-            i: bottom,
-            j: right - 1,
+            i: row_base + r,
+            j: oriented_cols[c],
         });
-        if left == 1 {
-            for j in (2..right - 1).rev() {
-                path.push(high_point(input, top, j));
-            }
-            path.push(Point { i: bottom, j: 1 });
-            path.push(Point { i: bottom, j: 0 });
-            path.push(Point { i: top, j: 0 });
-        } else {
-            for j in (0..right - 1).rev() {
-                path.push(high_point(input, top, j));
-            }
-        }
-        return;
     }
+}
 
-    build_odd_pair(path, input, pair_count, pair_idx + 1);
-    path.push(Point {
-        i: bottom,
-        j: right - 1,
-    });
-    if left == 1 {
-        for j in (2..right - 1).rev() {
-            path.push(high_point(input, top, j));
+fn append_end_gadget(
+    path: &mut Vec<Point>,
+    row_base: usize,
+    oriented_cols: &[usize],
+    local_path: &[(usize, usize)],
+) {
+    let n = oriented_cols.len();
+    for &(r, c) in local_path {
+        path.push(Point {
+            i: row_base + r,
+            j: oriented_cols[n - 3 + c],
+        });
+    }
+}
+
+fn append_tail_pair(path: &mut Vec<Point>, n: usize, row_base: usize, triplet_count: usize) {
+    if triplet_count % 2 == 0 {
+        for j in 2..n {
+            path.push(Point { i: row_base, j });
         }
-        path.push(Point { i: bottom, j: 1 });
-        path.push(Point { i: bottom, j: 0 });
-        path.push(Point { i: top, j: 0 });
+        for j in (0..n).rev() {
+            path.push(Point { i: row_base + 1, j });
+        }
+        for j in 0..2 {
+            path.push(Point { i: row_base, j });
+        }
     } else {
-        for j in (0..right - 1).rev() {
-            path.push(high_point(input, top, j));
+        for j in (0..=n - 3).rev() {
+            path.push(Point { i: row_base, j });
+        }
+        for j in 0..n {
+            path.push(Point { i: row_base + 1, j });
+        }
+        for j in ((n - 2)..n).rev() {
+            path.push(Point { i: row_base, j });
         }
     }
 }
 
-fn build_odd_pair(path: &mut Vec<Point>, input: &Input, pair_count: usize, pair_idx: usize) {
-    let n = pair_count * 2;
-    let top = pair_idx * 2;
-    let bottom = top + 1;
-    let right = n - 1;
-
-    path.push(Point { i: top, j: right });
-    path.push(Point {
-        i: bottom,
-        j: right,
-    });
-    path.push(Point {
-        i: bottom,
-        j: right - 1,
-    });
-
-    if pair_idx + 1 == pair_count {
-        for j in (2..right - 1).rev() {
-            path.push(low_point(input, top, j));
-        }
-        path.push(Point { i: bottom, j: 1 });
-        path.push(Point { i: bottom, j: 0 });
-        path.push(Point { i: top, j: 0 });
-        path.push(Point { i: top, j: 1 });
-        for j in 2..right - 1 {
-            path.push(high_point(input, top, j));
-        }
-        path.push(Point { i: top, j: right - 1 });
-        return;
-    }
-
-    for j in (2..right - 1).rev() {
-        path.push(low_point(input, top, j));
-    }
-    path.push(Point { i: bottom, j: 1 });
-    build_even_pair(path, input, pair_count, pair_idx + 1, 1);
-    path.push(Point { i: bottom, j: 0 });
-    path.push(Point { i: top, j: 0 });
-    path.push(Point { i: top, j: 1 });
-    for j in 2..right - 1 {
-        path.push(high_point(input, top, j));
-    }
-    path.push(Point { i: top, j: right - 1 });
-}
-
-fn low_point(input: &Input, top: usize, j: usize) -> Point {
-    if input.a[top][j] <= input.a[top + 1][j] {
-        Point { i: top, j }
+fn oriented_cols(n: usize, left_to_right: bool) -> Vec<usize> {
+    if left_to_right {
+        (0..n).collect()
     } else {
-        Point { i: top + 1, j }
-    }
-}
-
-fn high_point(input: &Input, top: usize, j: usize) -> Point {
-    if input.a[top][j] > input.a[top + 1][j] {
-        Point { i: top, j }
-    } else {
-        Point { i: top + 1, j }
+        (0..n).rev().collect()
     }
 }
 
