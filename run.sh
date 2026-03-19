@@ -64,5 +64,5 @@ fi
 # Visualize the output
 vis="cargo run -r --bin vis"
 pushd tools
-$vis "$input" "$output"
+$vis "../$input" "../$output"
 popd
