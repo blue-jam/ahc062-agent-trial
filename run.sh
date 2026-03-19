@@ -62,7 +62,5 @@ if [ -n "$copy" ]; then
 fi
 
 # Visualize the output
-vis="cargo run -r --bin vis"
-pushd tools
+vis="cargo run -r --manifest-path tools/Cargo.toml --bin vis"
 $vis "$input" "$output"
-popd
