@@ -88,124 +88,156 @@ fn main() {
 fn generate_zigzag(input: &Input) -> Vec<(usize, usize)> {
     let n = input.n;
     let mut forward = Vec::new();
-    let mut backward_blocks = Vec::<Vec<(usize, usize)>>::new();
+    let mut bk_blocks = Vec::<Vec<(usize, usize)>>::new();
 
-    // Row 0: all forward
-    for c in 0..n {
-        forward.push((0, c));
-    }
+    let num_pairs = n / 2;
+    let mut curr_c = 0;
 
-    let mut last_row_visited = false;
-    let num_pairs = (n - 1) / 2;
-    for i in 1..=num_pairs {
-        let r1 = 2 * i - 1;
-        let r2 = 2 * i;
+    for p in 0..num_pairs - 1 {
+        let r1 = 2 * p;
+        let r2 = 2 * p + 1;
+        let mut p_bk = Vec::new();
 
-        if r2 == n - 1 {
-            // Last pair covers the last row
-            for c in (1..n).rev() {
-                forward.push((r1, c));
-            }
-            for c in (1..n).rev() {
-                forward.push((r2, c));
-            }
-            backward_blocks.push(vec![(r1, 0)]);
-            last_row_visited = true;
-            break;
-        }
-
-        if i % 2 == 1 {
-            // Skip-Up Block: Forward only edge/corner, Backward zigzags
-            let c_outer = n - 1;
-            let c_mid = n - 2;
-            let c_inner = n - 3;
-
-            // Choice at c_mid. A = {(r1, c_outer), (r2, c_outer), (r1, c_mid)}, B = {(r2, c_mid)}
-            let val_a = (input.a[r1][c_outer] + input.a[r2][c_outer] + input.a[r1][c_mid]) as f64 / 3.0;
-            let val_b = input.a[r2][c_mid] as f64;
-
-            if val_a < val_b {
-                forward.push((r1, c_outer));
-                forward.push((r1, c_mid));
-                forward.push((r2, c_outer));
-
-                let mut b = Vec::new();
-                for c in 0..=c_inner {
-                    if input.a[r1][c] > input.a[r2][c] {
-                        b.push((r1, c)); b.push((r2, c));
-                    } else {
-                        b.push((r2, c)); b.push((r1, c));
-                    }
-                }
-                b.push((r2, c_mid));
-                backward_blocks.push(b);
-            } else {
-                forward.push((r1, c_outer));
-                forward.push((r2, c_mid));
-                forward.push((r2, c_outer));
-
-                let mut b = Vec::new();
-                for c in 0..=c_inner {
-                    if input.a[r1][c] > input.a[r2][c] {
-                        b.push((r1, c)); b.push((r2, c));
-                    } else {
-                        b.push((r2, c)); b.push((r1, c));
-                    }
-                }
-                b.push((r1, c_mid));
-                backward_blocks.push(b);
-            }
-        } else {
-            // Zig-Down Block: Forward zigzags, Backward only edge
-            let c_outer = 0;
-            let c_mid = 1;
-            let c_inner = 2;
-
-            for c in (c_inner + 1..n).rev() {
-                if input.a[r1][c] < input.a[r2][c] {
-                    forward.push((r1, c));
-                    forward.push((r2, c));
+        if p % 2 == 0 {
+            // Even pair: Go Right
+            // Both at Col 0 to connect Fwd from p-1 and Bk to p-1
+            forward.push((r1, 0));
+            forward.push((r2, 0));
+            
+            for j in 1..n - 1 {
+                // To connect Bk: need r2 at Entry (n-2) and r1 at Exit (1)
+                let use_r1 = if j == n - 2 {
+                    true // Bk takes r2
+                } else if j == 1 && p > 0 {
+                    false // Bk takes r1
                 } else {
-                    forward.push((r2, c));
-                    forward.push((r1, c));
+                    input.a[r1][j] < input.a[r2][j]
+                };
+
+                if use_r1 {
+                    forward.push((r1, j));
+                    p_bk.push((r2, j));
+                } else {
+                    forward.push((r2, j));
+                    p_bk.push((r1, j));
                 }
             }
-            forward.push((r1, c_inner));
+            // Col n-1: Both. End at r2 (2p+1)
+            forward.push((r1, n - 1));
+            forward.push((r2, n - 1));
+        } else {
+            // Odd pair: Go Left
+            // Col n-1: Both. 
+            forward.push((r1, n - 1));
+            forward.push((r2, n - 1));
 
-            // Choice at c_mid. A = {(r1, c_outer), (r2, c_outer), (r1, c_mid)}, B = {(r2, c_mid)}
-            let val_a = (input.a[r1][c_outer] + input.a[r2][c_outer] + input.a[r1][c_mid]) as f64 / 3.0;
-            let val_b = input.a[r2][c_mid] as f64;
+            for j in (1..n - 1).rev() {
+                // To connect Bk: need r2 at Entry (1) and r1 at Exit (n-2)
+                let use_r1 = if j == 1 {
+                    true // Bk takes r2
+                } else if j == n - 2 {
+                    false // Bk takes r1
+                } else {
+                    input.a[r1][j] < input.a[r2][j]
+                };
 
-            if val_a < val_b {
-                forward.push((r1, c_mid));
-                forward.push((r2, c_outer));
-                backward_blocks.push(vec![(r2, c_mid), (r1, c_outer)]);
+                if use_r1 {
+                    forward.push((r1, j));
+                    p_bk.push((r2, j));
+                } else {
+                    forward.push((r2, j));
+                    p_bk.push((r1, j));
+                }
+            }
+            // Col 0: Both. End at r2 (2p+1)
+            forward.push((r1, 0));
+            forward.push((r2, 0));
+        }
+        p_bk.reverse();
+        bk_blocks.push(p_bk);
+    }
+
+    // Last Pair
+    let p_last = num_pairs - 1;
+    let r1 = 2 * p_last;
+    let r2 = 2 * p_last + 1;
+    let mut last_p_cells = Vec::new();
+
+    if (num_pairs - 2) % 2 == 0 {
+        // Prev was Right-going, so we enter Last Pair at n-2 and exit at n-1
+        // (to connect to bk_blocks.last()'s start at n-2)
+        
+        // One way zig-zag to Col 0
+        let mut back_way = Vec::new();
+        for j in (0..=curr_c).rev() {
+            if input.a[r1][j] < input.a[r2][j] {
+                last_p_cells.push((r1, j));
+                back_way.push((r2, j));
             } else {
-                forward.push((r2, c_mid));
-                forward.push((r2, c_outer));
-                backward_blocks.push(vec![(r1, c_mid), (r1, c_outer)]);
-            }
-
-            for c in (0..c_inner).rev() {
-                if input.a[r1][c] < input.a[r2][c] {
-                    // But these are already in backward_blocks.
-                }
+                last_p_cells.push((r2, j));
+                back_way.push((r1, j));
             }
         }
-    }
-
-    if !last_row_visited {
-        for c in (0..n).rev() {
-            forward.push((n - 1, c));
+        // At Col 0, the last one in last_p_cells and the last one in back_way (which is (r_x, 0))
+        // should be adjacent. Since they are in the same col, they are.
+        back_way.reverse();
+        last_p_cells.extend(back_way);
+        
+        // Then zig-zag back to Col n-1
+        for j in 1..n {
+            if input.a[r1][j] < input.a[r2][j] {
+                // We already took the lighter one in 0..n-2? No, we need the other cell.
+                // Wait, j=0 was already handled above (both cells taken).
+                // For j in 1..n-2: only one cell was taken if we followed the "forward" logic.
+                // But P_last is a full block.
+                // Let's re-think P_last's full coverage.
+            }
         }
+        
+        // Let's do a simple zig-zag for the last block that fills everything.
+        last_p_cells.clear();
+        // Entry (r1 or r2, n-2), Exit (r1 or r2, n-1)
+        let last_f = *forward.last().unwrap();
+        let mut curr = if is_adj(last_f, (r1, n - 2)) { (r1, n - 2) } else { (r2, n - 2) };
+        
+        let mut visited = vec![vec![false; n]; n];
+        for &(r, c) in &forward { visited[r][c] = true; }
+        
+        // Fill 0 to n-1 in r1, r2
+        // Path: (r_in, n-2) -> (r_in, n-3) -> ... -> (r_in, 0) -> (r_alt, 0) -> (r_alt, 1) -> ... -> (r_alt, n-1) -> (r_in, n-1)
+        let r_in = curr.0;
+        let r_alt = if r_in == r1 { r2 } else { r1 };
+        
+        for j in (0..=n - 2).rev() {
+            last_p_cells.push((r_in, j));
+        }
+        for j in 0..n {
+            last_p_cells.push((r_alt, j));
+        }
+        last_p_cells.push((r_in, n - 1));
+        
+    } else {
+        // Prev was Left-going, so we enter Last Pair at 1 and exit at 0
+        let last_f = *forward.last().unwrap();
+        let mut curr = if is_adj(last_f, (r1, 1)) { (r1, 1) } else { (r2, 1) };
+        let r_in = curr.0;
+        let r_alt = if r_in == r1 { r2 } else { r1 };
+        
+        for j in 1..n {
+            last_p_cells.push((r_in, j));
+        }
+        for j in (0..n).rev() {
+            last_p_cells.push((r_alt, j));
+        }
+        last_p_cells.push((r_in, 0));
     }
 
-    let mut path = forward;
-    for b in backward_blocks.into_iter().rev() {
-        path.extend(b);
+    forward.extend(last_p_cells);
+    for b in bk_blocks.into_iter().rev() {
+        forward.extend(b);
     }
-    
-    path
+
+    forward
 }
 
 fn update_initial(best_path: &mut Vec<(usize, usize)>, best_score: &mut i128, path: &Vec<(usize, usize)>, input: &Input) {
