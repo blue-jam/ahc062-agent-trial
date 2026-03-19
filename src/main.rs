@@ -23,12 +23,6 @@ impl Output {
     }
 }
 
-#[derive(Clone, Copy)]
-enum Dir {
-    LeftToRight,
-    RightToLeft,
-}
-
 #[fastout]
 fn main() {
     input! {
@@ -41,18 +35,8 @@ fn main() {
 }
 
 fn solve(input: &Input) -> Output {
-    let mut path = build_pair_zigzag_path(input);
-    let mut best_score = score_path(input, &path);
-
-    let mut reversed = path.clone();
-    reversed.reverse();
-    let reversed_score = score_path(input, &reversed);
-    if reversed_score > best_score {
-        best_score = reversed_score;
-        path = reversed;
-    }
-
-    debug_assert!(best_score >= 0);
+    let path = build_pair_zigzag_path(input);
+    debug_assert!(score_path(input, &path) >= 0);
     debug_assert!(is_valid_tour(input.n, &path));
     Output { ps: path }
 }
@@ -60,100 +44,73 @@ fn solve(input: &Input) -> Output {
 fn build_pair_zigzag_path(input: &Input) -> Vec<Point> {
     let n = input.n;
     assert!(n % 2 == 0);
-
-    let pair_count = n / 2;
-    let block_cols = n / 2;
     let mut path = Vec::with_capacity(n * n);
 
-    for pair_idx in 0..pair_count {
-        let r = pair_idx * 2;
-        let dir = if pair_idx % 2 == 0 {
-            Dir::LeftToRight
-        } else {
-            Dir::RightToLeft
-        };
+    for c in 0..n {
+        path.push(Point { i: 0, j: c });
+    }
 
-        match dir {
-            Dir::LeftToRight => {
-                for block_idx in 0..block_cols {
-                    let c = block_idx * 2;
-                    let values = block_values(&input.a, r, c);
-                    let is_turn_block = block_idx + 1 == block_cols;
-                    let perm = choose_block_perm(values, dir, is_turn_block);
-                    append_block(&mut path, r, c, &perm);
-                }
-            }
-            Dir::RightToLeft => {
-                for block_idx in (0..block_cols).rev() {
-                    let c = block_idx * 2;
-                    let values = block_values(&input.a, r, c);
-                    let is_turn_block = block_idx == 0;
-                    let perm = choose_block_perm(values, dir, is_turn_block);
-                    append_block(&mut path, r, c, &perm);
-                }
+    if n == 2 {
+        path.push(Point { i: 1, j: 1 });
+        path.push(Point { i: 1, j: 0 });
+        return path;
+    }
+
+    let pair_count = (n - 2) / 2;
+    let split = pair_count / 2;
+    let lower_start_row = 2 * split + 1;
+
+    for r in 1..=lower_start_row {
+        path.push(Point { i: r, j: n - 1 });
+    }
+
+    for pair_idx in split..pair_count {
+        let top = 2 * pair_idx + 1;
+        let bottom = top + 1;
+        if pair_idx > split {
+            path.push(Point { i: top, j: n - 1 });
+        }
+        for c in (1..n - 1).rev() {
+            path.push(Point { i: top, j: c });
+        }
+        path.push(Point { i: bottom, j: 1 });
+        for c in 2..n {
+            path.push(Point { i: bottom, j: c });
+        }
+    }
+
+    path.push(Point { i: n - 1, j: n - 1 });
+    for c in (0..n - 1).rev() {
+        path.push(Point { i: n - 1, j: c });
+    }
+
+    if split < pair_count {
+        for r in (lower_start_row..n - 1).rev() {
+            if path.last().copied() != Some(Point { i: r, j: 0 }) {
+                path.push(Point { i: r, j: 0 });
             }
         }
     }
 
+    for pair_idx in (0..split).rev() {
+        let top = 2 * pair_idx + 1;
+        let bottom = top + 1;
+        if path.last().copied() != Some(Point { i: bottom, j: 0 }) {
+            path.push(Point { i: bottom, j: 0 });
+        }
+        for c in 1..n - 1 {
+            path.push(Point { i: bottom, j: c });
+        }
+        path.push(Point { i: top, j: n - 2 });
+        for c in (0..n - 2).rev() {
+            path.push(Point { i: top, j: c });
+        }
+    }
+
+    if path.len() != n * n {
+        panic!("unexpected path length: {} vs {}", path.len(), n * n);
+    }
     path
-}
-
-fn block_values(a: &[Vec<i64>], r: usize, c: usize) -> [i64; 4] {
-    [a[r][c], a[r][c + 1], a[r + 1][c], a[r + 1][c + 1]]
-}
-
-fn choose_block_perm(values: [i64; 4], dir: Dir, is_turn_block: bool) -> [usize; 4] {
-    match dir {
-        Dir::LeftToRight => {
-            let normal = [0, 1, 2, 3];
-            let diagonal = [0, 2, 1, 3];
-            if is_turn_block {
-                let outer_avg = (values[0] + values[1] + values[3]) as f64 / 3.0;
-                let inner = values[2] as f64;
-                if inner < outer_avg {
-                    diagonal
-                } else {
-                    normal
-                }
-            } else if values[2] < values[1] {
-                diagonal
-            } else {
-                normal
-            }
-        }
-        Dir::RightToLeft => {
-            let normal = [1, 0, 3, 2];
-            let diagonal = [1, 3, 0, 2];
-            if is_turn_block {
-                let outer_avg = (values[1] + values[2] + values[3]) as f64 / 3.0;
-                let inner = values[0] as f64;
-                if inner < outer_avg {
-                    diagonal
-                } else {
-                    normal
-                }
-            } else if values[0] < values[3] {
-                normal
-            } else {
-                diagonal
-            }
-        }
-    }
-}
-
-fn append_block(path: &mut Vec<Point>, r: usize, c: usize, perm: &[usize; 4]) {
-    for &local in perm {
-        path.push(block_point(r, c, local));
-    }
-}
-
-fn block_point(r: usize, c: usize, local: usize) -> Point {
-    let di = local / 2;
-    let dj = local % 2;
-    Point {
-        i: r + di,
-        j: c + dj,
-    }
 }
 
 fn score_path(input: &Input, path: &[Point]) -> i64 {
