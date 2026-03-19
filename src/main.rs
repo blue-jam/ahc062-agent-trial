@@ -38,6 +38,15 @@ fn main() {
     let mut best_score = current_score;
     let mut best_path = path.clone();
 
+    let rev_path: Vec<(usize, usize)> = path.iter().rev().cloned().collect();
+    let rev_score = calc_score(&rev_path, &input);
+    if rev_score > best_score {
+        best_score = rev_score;
+        best_path = rev_path.clone();
+        path = rev_path;
+        current_score = rev_score;
+    }
+
     let duration = 2.9;
     let mut iter = 0;
     
@@ -87,172 +96,207 @@ fn main() {
 
 fn generate_zigzag(input: &Input) -> Vec<(usize, usize)> {
     let n = input.n;
-    let mut forward = Vec::new();
-    let mut bk_blocks = Vec::<Vec<(usize, usize)>>::new();
+    let num_groups_3 = n / 3;
+    let mut block_perms_3 = Vec::new();
+    let mut rows_list_3 = Vec::new();
 
-    let num_pairs = n / 2;
-    let mut curr_c = 0;
+    for g in 0..num_groups_3 {
+        let rows = [3 * g, 3 * g + 1, 3 * g + 2];
+        block_perms_3.push(optimize_group_3(input, rows));
+        rows_list_3.push(rows);
+    }
 
-    for p in 0..num_pairs - 1 {
-        let r1 = 2 * p;
-        let r2 = 2 * p + 1;
-        let mut p_bk = Vec::new();
+    let mut block_perms_2 = Vec::new();
+    let mut rows_list_2 = Vec::new();
+    if n % 3 == 2 {
+        let rows = [3 * num_groups_3, 3 * num_groups_3 + 1];
+        block_perms_2.push(optimize_group_2(input, rows));
+        rows_list_2.push(rows);
+    }
 
-        if p % 2 == 0 {
-            // Even pair: Go Right
-            // Both at Col 0 to connect Fwd from p-1 and Bk to p-1
-            forward.push((r1, 0));
-            forward.push((r2, 0));
-            
-            for j in 1..n - 1 {
-                // To connect Bk: need r2 at Entry (n-2) and r1 at Exit (1)
-                let use_r1 = if j == n - 2 {
-                    true // Bk takes r2
-                } else if j == 1 && p > 0 {
-                    false // Bk takes r1
-                } else {
-                    input.a[r1][j] < input.a[r2][j]
-                };
+    let mut final_row = None;
+    if n % 3 == 1 {
+        final_row = Some(n - 1);
+    }
 
-                if use_r1 {
-                    forward.push((r1, j));
-                    p_bk.push((r2, j));
-                } else {
-                    forward.push((r2, j));
-                    p_bk.push((r1, j));
-                }
-            }
-            // Col n-1: Both. End at r2 (2p+1)
-            forward.push((r1, n - 1));
-            forward.push((r2, n - 1));
+    let mut path = Vec::new();
+
+    // Pass 1: Top to Bottom (Forward)
+    for g in 0..num_groups_3 {
+        let rows = rows_list_3[g];
+        let perms = &block_perms_3[g];
+        if g % 2 == 0 {
+            for j in 0..n { path.push((rows[perms[j][0]], j)); }
         } else {
-            // Odd pair: Go Left
-            // Col n-1: Both. 
-            forward.push((r1, n - 1));
-            forward.push((r2, n - 1));
-
-            for j in (1..n - 1).rev() {
-                // To connect Bk: need r2 at Entry (1) and r1 at Exit (n-2)
-                let use_r1 = if j == 1 {
-                    true // Bk takes r2
-                } else if j == n - 2 {
-                    false // Bk takes r1
-                } else {
-                    input.a[r1][j] < input.a[r2][j]
-                };
-
-                if use_r1 {
-                    forward.push((r1, j));
-                    p_bk.push((r2, j));
-                } else {
-                    forward.push((r2, j));
-                    p_bk.push((r1, j));
-                }
-            }
-            // Col 0: Both. End at r2 (2p+1)
-            forward.push((r1, 0));
-            forward.push((r2, 0));
+            for j in (0..n).rev() { path.push((rows[perms[j][0]], j)); }
         }
-        p_bk.reverse();
-        bk_blocks.push(p_bk);
+    }
+    for g in 0..block_perms_2.len() {
+        let rows = rows_list_2[g];
+        let perms = &block_perms_2[g];
+        let total_g = num_groups_3 + g;
+        if total_g % 2 == 0 {
+            for j in 0..n { path.push((rows[perms[j][0]], j)); }
+        } else {
+            for j in (0..n).rev() { path.push((rows[perms[j][0]], j)); }
+        }
+    }
+    if let Some(r) = final_row {
+        let total_g = num_groups_3 + block_perms_2.len();
+        if total_g % 2 == 0 {
+            for j in 0..n { path.push((r, j)); }
+        } else {
+            for j in (0..n).rev() { path.push((r, j)); }
+        }
     }
 
-    // Last Pair
-    let p_last = num_pairs - 1;
-    let r1 = 2 * p_last;
-    let r2 = 2 * p_last + 1;
-    let mut last_p_cells = Vec::new();
-
-    if (num_pairs - 2) % 2 == 0 {
-        // Prev was Right-going, so we enter Last Pair at n-2 and exit at n-1
-        // (to connect to bk_blocks.last()'s start at n-2)
-        
-        // One way zig-zag to Col 0
-        let mut back_way = Vec::new();
-        for j in (0..=curr_c).rev() {
-            if input.a[r1][j] < input.a[r2][j] {
-                last_p_cells.push((r1, j));
-                back_way.push((r2, j));
-            } else {
-                last_p_cells.push((r2, j));
-                back_way.push((r1, j));
-            }
+    // Pass 2: Bottom to Top (Backward)
+    if let Some(r) = final_row {
+        // No second pass for a single row usually, but we need to visit all cells.
+        // Wait, single row was already fully visited in Pass 1.
+    }
+    for g in (0..block_perms_2.len()).rev() {
+        let rows = rows_list_2[g];
+        let perms = &block_perms_2[g];
+        let total_g = num_groups_3 + g;
+        // Direction should be reverse of Pass 1 to connect?
+        // Pass 1 ended at j=n-1 if total_g was even, j=0 if odd.
+        if total_g % 2 == 0 {
+            for j in (0..n).rev() { path.push((rows[perms[j][1]], j)); }
+        } else {
+            for j in 0..n { path.push((rows[perms[j][1]], j)); }
         }
-        // At Col 0, the last one in last_p_cells and the last one in back_way (which is (r_x, 0))
-        // should be adjacent. Since they are in the same col, they are.
-        back_way.reverse();
-        last_p_cells.extend(back_way);
-        
-        // Then zig-zag back to Col n-1
-        for j in 1..n {
-            if input.a[r1][j] < input.a[r2][j] {
-                // We already took the lighter one in 0..n-2? No, we need the other cell.
-                // Wait, j=0 was already handled above (both cells taken).
-                // For j in 1..n-2: only one cell was taken if we followed the "forward" logic.
-                // But P_last is a full block.
-                // Let's re-think P_last's full coverage.
-            }
+    }
+    for g in (0..num_groups_3).rev() {
+        let rows = rows_list_3[g];
+        let perms = &block_perms_3[g];
+        if g % 2 == 0 {
+            for j in (0..n).rev() { path.push((rows[perms[j][1]], j)); }
+        } else {
+            for j in 0..n { path.push((rows[perms[j][1]], j)); }
         }
-        
-        // Let's do a simple zig-zag for the last block that fills everything.
-        last_p_cells.clear();
-        // Entry (r1 or r2, n-2), Exit (r1 or r2, n-1)
-        let last_f = *forward.last().unwrap();
-        let mut curr = if is_adj(last_f, (r1, n - 2)) { (r1, n - 2) } else { (r2, n - 2) };
-        
-        let mut visited = vec![vec![false; n]; n];
-        for &(r, c) in &forward { visited[r][c] = true; }
-        
-        // Fill 0 to n-1 in r1, r2
-        // Path: (r_in, n-2) -> (r_in, n-3) -> ... -> (r_in, 0) -> (r_alt, 0) -> (r_alt, 1) -> ... -> (r_alt, n-1) -> (r_in, n-1)
-        let r_in = curr.0;
-        let r_alt = if r_in == r1 { r2 } else { r1 };
-        
-        for j in (0..=n - 2).rev() {
-            last_p_cells.push((r_in, j));
-        }
-        for j in 0..n {
-            last_p_cells.push((r_alt, j));
-        }
-        last_p_cells.push((r_in, n - 1));
-        
-    } else {
-        // Prev was Left-going, so we enter Last Pair at 1 and exit at 0
-        let last_f = *forward.last().unwrap();
-        let mut curr = if is_adj(last_f, (r1, 1)) { (r1, 1) } else { (r2, 1) };
-        let r_in = curr.0;
-        let r_alt = if r_in == r1 { r2 } else { r1 };
-        
-        for j in 1..n {
-            last_p_cells.push((r_in, j));
-        }
-        for j in (0..n).rev() {
-            last_p_cells.push((r_alt, j));
-        }
-        last_p_cells.push((r_in, 0));
     }
 
-    forward.extend(last_p_cells);
-    for b in bk_blocks.into_iter().rev() {
-        forward.extend(b);
+    // Pass 3: Top to Bottom (Remaining rows in 3-row blocks)
+    for g in 0..num_groups_3 {
+        let rows = rows_list_3[g];
+        let perms = &block_perms_3[g];
+        if g % 2 == 0 {
+            for j in 0..n { path.push((rows[perms[j][2]], j)); }
+        } else {
+            for j in (0..n).rev() { path.push((rows[perms[j][2]], j)); }
+        }
     }
 
-    forward
+    path
 }
 
-fn update_initial(best_path: &mut Vec<(usize, usize)>, best_score: &mut i128, path: &Vec<(usize, usize)>, input: &Input) {
-    let s = calc_score(path, input);
-    if s > *best_score {
-        *best_score = s;
-        *best_path = path.clone();
+fn optimize_group_3(input: &Input, rows: [usize; 3]) -> Vec<[usize; 3]> {
+    let n = input.n;
+    let perms = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
+    let mut dp = vec![vec![(-1i128, 0usize); 6]; n];
+
+    for p in 0..6 {
+        dp[0][p] = (calc_col_score_3(input, &rows, 0, perms[p]), 0);
     }
-    let mut p_rev = path.clone();
-    p_rev.reverse();
-    let s_rev = calc_score(&p_rev, input);
-    if s_rev > *best_score {
-        *best_score = s_rev;
-        *best_path = p_rev;
+
+    for j in 1..n {
+        for p in 0..6 {
+            let perm = perms[p];
+            let mut best_prev = -1i128;
+            let mut best_p_prev = 0;
+            for p_prev in 0..6 {
+                if dp[j - 1][p_prev].0 == -1 { continue; }
+                let perm_prev = perms[p_prev];
+                if (perm[0] as isize - perm_prev[0] as isize).abs() <= 1
+                    && (perm[1] as isize - perm_prev[1] as isize).abs() <= 1
+                    && (perm[2] as isize - perm_prev[2] as isize).abs() <= 1
+                {
+                    if dp[j - 1][p_prev].0 > best_prev {
+                        best_prev = dp[j - 1][p_prev].0;
+                        best_p_prev = p_prev;
+                    }
+                }
+            }
+            if best_prev != -1 {
+                dp[j][p] = (best_prev + calc_col_score_3(input, &rows, j, perm), best_p_prev);
+            }
+        }
     }
+
+    let mut best_score = -1i128;
+    let mut best_p = 0;
+    for p in 0..6 {
+        if dp[n - 1][p].0 > best_score {
+            best_score = dp[n - 1][p].0;
+            best_p = p;
+        }
+    }
+
+    let mut res_perms = vec![[0; 3]; n];
+    let mut curr_p = best_p;
+    for j in (0..n).rev() {
+        res_perms[j] = perms[curr_p];
+        curr_p = dp[j][curr_p].1;
+    }
+    res_perms
+}
+
+fn optimize_group_2(input: &Input, rows: [usize; 2]) -> Vec<[usize; 2]> {
+    let n = input.n;
+    let perms = [[0, 1], [1, 0]];
+    let mut dp = vec![vec![(-1i128, 0usize); 2]; n];
+
+    for p in 0..2 {
+        dp[0][p] = (calc_col_score_2(input, &rows, 0, perms[p]), 0);
+    }
+
+    for j in 1..n {
+        for p in 0..2 {
+            let perm = perms[p];
+            let mut best_prev = -1i128;
+            let mut best_p_prev = 0;
+            for p_prev in 0..2 {
+                if dp[j - 1][p_prev].0 == -1 { continue; }
+                if (perm[0] as isize - perms[p_prev][0] as isize).abs() <= 1
+                    && (perm[1] as isize - perms[p_prev][1] as isize).abs() <= 1
+                {
+                    if dp[j - 1][p_prev].0 > best_prev {
+                        best_prev = dp[j - 1][p_prev].0;
+                        best_p_prev = p_prev;
+                    }
+                }
+            }
+            if best_prev != -1 {
+                dp[j][p] = (best_prev + calc_col_score_2(input, &rows, j, perm), best_p_prev);
+            }
+        }
+    }
+
+    let mut best_score = -1i128;
+    let mut best_p = 0;
+    for p in 0..2 {
+        if dp[n - 1][p].0 > best_score {
+            best_score = dp[n - 1][p].0;
+            best_p = p;
+        }
+    }
+
+    let mut res_perms = vec![[0; 2]; n];
+    let mut curr_p = best_p;
+    for j in (0..n).rev() {
+        res_perms[j] = perms[curr_p];
+        curr_p = dp[j][curr_p].1;
+    }
+    res_perms
+}
+
+fn calc_col_score_3(input: &Input, rows: &[usize; 3], j: usize, p: [usize; 3]) -> i128 {
+    1 * input.a[rows[p[0]]][j] as i128 + 3 * input.a[rows[p[1]]][j] as i128 + 5 * input.a[rows[p[2]]][j] as i128
+}
+
+fn calc_col_score_2(input: &Input, rows: &[usize; 2], j: usize, p: [usize; 2]) -> i128 {
+    1 * input.a[rows[p[0]]][j] as i128 + 3 * input.a[rows[p[1]]][j] as i128
 }
 
 fn is_adj(p1: (usize, usize), p2: (usize, usize)) -> bool {
