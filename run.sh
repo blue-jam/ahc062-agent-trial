@@ -60,3 +60,9 @@ if [ -n "$copy" ]; then
   esac
   echo "Copied to clipboard" >&2
 fi
+
+# Visualize the output
+vis="cargo run -r --bin vis"
+pushd tools
+$vis "$input" "$output"
+popd
