@@ -42,18 +42,114 @@ fn solve(rng: &mut SmallRng, start_time: Instant, input: &Input) {
     let mut path = Vec::with_capacity(n2);
     let mut pos = vec![vec![0; n]; n];
 
-    // Generate baseline
-    for i in 0..n {
-        if i % 2 == 0 {
-            for j in 0..n {
-                path.push((i, j));
+    let mut forward_path = Vec::with_capacity(n2 / 2);
+    let mut backward_path = Vec::with_capacity(n2 / 2);
+
+    for k in 0..n / 2 {
+        let r0 = 2 * k;
+        let r1 = 2 * k + 1;
+
+        if k % 2 == 0 {
+            // Even pair: Left to Right
+            
+            // 1. Left Edge (Start of Even pair) (cols 0, 1)
+            let c0 = 1;
+            let c1 = 0;
+            let avg_a = (input.a[r0][c1] + input.a[r1][c1] + input.a[r1][c0]) as f64 / 3.0;
+            let b_val = input.a[r0][c0] as f64;
+            if avg_a < b_val {
+                forward_path.push((r0, c1));
+                forward_path.push((r1, c1));
+                forward_path.push((r1, c0));
+                backward_path.push((r0, c0));
+            } else {
+                forward_path.push((r0, c0));
+                backward_path.push((r0, c1));
+                backward_path.push((r1, c1));
+                backward_path.push((r1, c0));
             }
+
+            // 2. Inner cols (cols 2 to n-3)
+            for c in 2..n - 2 {
+                if input.a[r0][c] < input.a[r1][c] {
+                    forward_path.push((r0, c));
+                    backward_path.push((r1, c));
+                } else {
+                    forward_path.push((r1, c));
+                    backward_path.push((r0, c));
+                }
+            }
+            
+            // 3. Right Edge (End of Even pair) (cols n-2, n-1)
+            let c0 = n - 2;
+            let c1 = n - 1;
+            let avg_a = (input.a[r0][c0] + input.a[r0][c1] + input.a[r1][c1]) as f64 / 3.0;
+            let b_val = input.a[r1][c0] as f64;
+            if avg_a < b_val {
+                forward_path.push((r0, c0));
+                forward_path.push((r0, c1));
+                forward_path.push((r1, c1));
+                backward_path.push((r1, c0));
+            } else {
+                forward_path.push((r1, c0));
+                backward_path.push((r0, c0));
+                backward_path.push((r0, c1));
+                backward_path.push((r1, c1));
+            }
+
         } else {
-            for j in (0..n).rev() {
-                path.push((i, j));
+            // Odd pair: Right to Left
+            
+            // 1. Right Edge (Start of Odd pair) (cols n-2, n-1)
+            let c0 = n - 2;
+            let c1 = n - 1;
+            let avg_a = (input.a[r0][c1] + input.a[r1][c1] + input.a[r1][c0]) as f64 / 3.0;
+            let b_val = input.a[r0][c0] as f64;
+            if avg_a < b_val {
+                forward_path.push((r0, c1));
+                forward_path.push((r1, c1));
+                forward_path.push((r1, c0));
+                backward_path.push((r0, c0));
+            } else {
+                forward_path.push((r0, c0));
+                backward_path.push((r0, c1));
+                backward_path.push((r1, c1));
+                backward_path.push((r1, c0));
+            }
+
+            // 2. Inner cols (cols n-3 down to 2)
+            for c in (2..n - 2).rev() {
+                if input.a[r0][c] < input.a[r1][c] {
+                    forward_path.push((r0, c));
+                    backward_path.push((r1, c));
+                } else {
+                    forward_path.push((r1, c));
+                    backward_path.push((r0, c));
+                }
+            }
+
+            // 3. Left Edge (End of Odd pair) (cols 0, 1)
+            let c0 = 1;
+            let c1 = 0;
+            let avg_a = (input.a[r0][c0] + input.a[r0][c1] + input.a[r1][c1]) as f64 / 3.0;
+            let b_val = input.a[r1][c0] as f64;
+            if avg_a < b_val {
+                forward_path.push((r0, c0));
+                forward_path.push((r0, c1));
+                forward_path.push((r1, c1));
+                backward_path.push((r1, c0));
+            } else {
+                forward_path.push((r1, c0));
+                backward_path.push((r0, c0));
+                backward_path.push((r0, c1));
+                backward_path.push((r1, c1));
             }
         }
     }
+
+    backward_path.reverse();
+    path.extend(forward_path);
+    path.extend(backward_path);
 
     for (k, &(x, y)) in path.iter().enumerate() {
         pos[x][y] = k;
