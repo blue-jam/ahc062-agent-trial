@@ -119,6 +119,16 @@ fn build_group_path(input: &Input, g: usize) -> Vec<(usize, usize)> {
         if i >= 4 { valid_offsets.push(4); }
         if i >= 5 && r > 0 { valid_offsets.push(5); }
         
+        let mut w_bottom: i64 = 0;
+        for rg in (g + 1)..(n / 4) {
+            for r_sub in 0..4 {
+                for c_sub in 0..n {
+                    w_bottom += input.a[rg * 4 + r_sub][c_sub] as i64;
+                }
+            }
+        }
+        let k_diff = (n * n - 8 * g * n) as i64;
+        
         let mut next_dp = HashMap::new();
         for (&st, &(cost, _, _)) in &dp_steps[i] {
             let temp_st = [st[0], st[1], st[2], st[3], st[4], init_state];
@@ -152,9 +162,9 @@ fn build_group_path(input: &Input, g: usize) -> Vec<(usize, usize)> {
                 let new_st = [cur_st[1], cur_st[2], cur_st[3], cur_st[4], cur_st[5]];
                 
                 let cell_cost = match cur_st[5] {
-                    State::S => (2 * c + 1) as i64 * input.a[rr][cc] as i64,
-                    State::G => (4 * n - 2 * c) as i64 * input.a[rr][cc] as i64,
-                    _ => (2 * n) as i64 * input.a[rr][cc] as i64,
+                    State::S => 0,
+                    State::G => k_diff * (input.a[rr][cc] as i64) - w_bottom,
+                    _ => (k_diff * (input.a[rr][cc] as i64) - w_bottom) / 2,
                 };
                 
                 let new_cost = cost + cell_cost;
@@ -175,7 +185,7 @@ fn build_group_path(input: &Input, g: usize) -> Vec<(usize, usize)> {
     }
     
     let final_dp = &dp_steps[4 * n];
-    let mut best_cost = -1;
+    let mut best_cost = i64::MIN;
     let mut best_st = [State::C; 5];
     
     for (&st, &(cost, _, _)) in final_dp {
