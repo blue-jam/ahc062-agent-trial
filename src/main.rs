@@ -45,72 +45,75 @@ fn build_pair_zigzag_path(input: &Input) -> Vec<Point> {
     let n = input.n;
     assert!(n % 2 == 0);
     let mut path = Vec::with_capacity(n * n);
-
-    for c in 0..n {
-        path.push(Point { i: 0, j: c });
-    }
-
-    if n == 2 {
-        path.push(Point { i: 1, j: 1 });
-        path.push(Point { i: 1, j: 0 });
-        return path;
-    }
-
-    let pair_count = (n - 2) / 2;
-    let split = pair_count / 2;
-    let lower_start_row = 2 * split + 1;
-
-    for r in 1..=lower_start_row {
-        path.push(Point { i: r, j: n - 1 });
-    }
-
-    for pair_idx in split..pair_count {
-        let top = 2 * pair_idx + 1;
-        let bottom = top + 1;
-        if pair_idx > split {
-            path.push(Point { i: top, j: n - 1 });
-        }
-        for c in (1..n - 1).rev() {
-            path.push(Point { i: top, j: c });
-        }
-        path.push(Point { i: bottom, j: 1 });
-        for c in 2..n {
-            path.push(Point { i: bottom, j: c });
-        }
-    }
-
-    path.push(Point { i: n - 1, j: n - 1 });
-    for c in (0..n - 1).rev() {
-        path.push(Point { i: n - 1, j: c });
-    }
-
-    if split < pair_count {
-        for r in (lower_start_row..n - 1).rev() {
-            if path.last().copied() != Some(Point { i: r, j: 0 }) {
-                path.push(Point { i: r, j: 0 });
-            }
-        }
-    }
-
-    for pair_idx in (0..split).rev() {
-        let top = 2 * pair_idx + 1;
-        let bottom = top + 1;
-        if path.last().copied() != Some(Point { i: bottom, j: 0 }) {
-            path.push(Point { i: bottom, j: 0 });
-        }
-        for c in 1..n - 1 {
-            path.push(Point { i: bottom, j: c });
-        }
-        path.push(Point { i: top, j: n - 2 });
-        for c in (0..n - 2).rev() {
-            path.push(Point { i: top, j: c });
-        }
-    }
+    build_even_pair(&mut path, input.n / 2, 0, 0);
 
     if path.len() != n * n {
         panic!("unexpected path length: {} vs {}", path.len(), n * n);
     }
     path
+}
+
+fn build_even_pair(path: &mut Vec<Point>, pair_count: usize, pair_idx: usize, left: usize) {
+    let n = pair_count * 2;
+    let top = pair_idx * 2;
+    let bottom = top + 1;
+    let right = n - 1;
+
+    for j in left..=right {
+        path.push(Point { i: top, j });
+    }
+
+    if pair_idx + 1 == pair_count {
+        for j in (0..=right).rev() {
+            path.push(Point { i: bottom, j });
+        }
+        for j in 0..left {
+            path.push(Point { i: top, j });
+        }
+        return;
+    }
+
+    path.push(Point {
+        i: bottom,
+        j: right,
+    });
+    build_odd_pair(path, pair_count, pair_idx + 1, left);
+    for j in (0..right).rev() {
+        path.push(Point { i: bottom, j });
+    }
+    for j in 0..left {
+        path.push(Point { i: top, j });
+    }
+}
+
+fn build_odd_pair(path: &mut Vec<Point>, pair_count: usize, pair_idx: usize, left: usize) {
+    let n = pair_count * 2;
+    let top = pair_idx * 2;
+    let bottom = top + 1;
+    let right = n - 1;
+
+    path.push(Point { i: top, j: right });
+
+    if pair_idx + 1 == pair_count {
+        for j in (0..=right).rev() {
+            path.push(Point { i: bottom, j });
+        }
+        for j in 0..right {
+            path.push(Point { i: top, j });
+        }
+        return;
+    }
+
+    for j in (left + 1..=right).rev() {
+        path.push(Point { i: bottom, j });
+    }
+    build_even_pair(path, pair_count, pair_idx + 1, left + 1);
+    for j in (0..=left).rev() {
+        path.push(Point { i: bottom, j });
+    }
+    for j in 0..right {
+        path.push(Point { i: top, j });
+    }
 }
 
 fn score_path(input: &Input, path: &[Point]) -> i64 {
