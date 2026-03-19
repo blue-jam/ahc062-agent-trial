@@ -3,6 +3,7 @@ use rand::prelude::SmallRng;
 use rand::Rng;
 use rand_core::SeedableRng;
 use std::time::Instant;
+use std::collections::HashMap;
 
 const TIME_LIMIT_MS: u128 = 2900;
 
@@ -32,8 +33,161 @@ fn main() {
         a: [[usize; n]; n],
     }
     let input = Input { n, a };
-
     solve(&mut rng, start_time, &input);
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
+enum State {
+    C, // Closed
+    E, // Empty
+    S, // Start
+    G, // Goal
+    F(u8), // Floating component with id 1..5
+}
+
+fn normalize(st: &mut [State; 6]) {
+    let mut map = [0; 10];
+    let mut next_id = 1;
+    for x in st.iter_mut() {
+        if let State::F(id) = x {
+            let i = *id as usize;
+            if map[i] == 0 {
+                map[i] = next_id;
+                next_id += 1;
+            }
+            *x = State::F(map[i]);
+        }
+    }
+}
+
+fn replace_all(st: &mut [State; 6], old: State, new: State) {
+    for x in st.iter_mut() { if *x == old { *x = new; } }
+}
+
+fn merge(mut st: [State; 6], x: usize, y: usize) -> Result<([State; 6], bool), ()> {
+    let a = st[x]; let b = st[y];
+    if a == State::C || b == State::C { return Err(()); }
+    let mut closed = false;
+
+    if a == State::E && b == State::E {
+        st[x] = State::F(6); st[y] = State::F(6);
+    } else if a == State::E {
+        st[x] = b; st[y] = State::C;
+    } else if b == State::E {
+        st[y] = a; st[x] = State::C;
+    } else if a == State::S && b == State::S {
+        return Err(());
+    } else if a == State::G && b == State::G {
+        return Err(());
+    } else if (a == State::S && b == State::G) || (a == State::G && b == State::S) {
+        st[x] = State::C; st[y] = State::C; closed = true;
+    } else if a == State::S && matches!(b, State::F(_)) {
+        replace_all(&mut st, b, State::S); st[x] = State::C; st[y] = State::C;
+    } else if matches!(a, State::F(_)) && b == State::S {
+        replace_all(&mut st, a, State::S); st[x] = State::C; st[y] = State::C;
+    } else if a == State::G && matches!(b, State::F(_)) {
+        replace_all(&mut st, b, State::G); st[x] = State::C; st[y] = State::C;
+    } else if matches!(a, State::F(_)) && b == State::G {
+        replace_all(&mut st, a, State::G); st[x] = State::C; st[y] = State::C;
+    } else if let (State::F(u), State::F(v)) = (a, b) {
+        if u == v { return Err(()); }
+        replace_all(&mut st, b, a); st[x] = State::C; st[y] = State::C;
+    } else {
+        return Err(());
+    }
+    normalize(&mut st);
+    Ok((st, closed))
+}
+
+fn build_group_path(input: &Input, g: usize) -> Vec<(usize, usize)> {
+    let n = input.n;
+    let mut dp_steps: Vec<HashMap<[State; 5], (i64, Option<[State; 5]>, Vec<usize>)>> = Vec::with_capacity(4 * n + 1);
+    
+    let mut initial_dp = HashMap::new();
+    initial_dp.insert([State::C, State::C, State::C, State::C, State::C], (0i64, None, vec![]));
+    dp_steps.push(initial_dp);
+
+    for i in 0..4 * n {
+        let r = i % 4; let c = i / 4;
+        let rr = 4 * g + r;
+        let cc = c;
+        
+        let init_state = if i == 0 { State::S } else if i == 3 { State::G } else { State::E };
+        let mut valid_offsets = vec![];
+        if r > 0 { valid_offsets.push(1); }
+        if i >= 3 && r < 3 { valid_offsets.push(3); }
+        if i >= 4 { valid_offsets.push(4); }
+        if i >= 5 && r > 0 { valid_offsets.push(5); }
+        
+        let mut next_dp = HashMap::new();
+        
+        for (&st, &(cost, _, _)) in &dp_steps[i] {
+            let temp_st = [st[0], st[1], st[2], st[3], st[4], init_state];
+            let mut try_edges = |edges: &[usize]| {
+                let mut cur_st = temp_st; let mut path_closed = false; let mut ok = true;
+                let mut sorted_edges = edges.to_vec();
+                sorted_edges.sort_by(|a, b| b.cmp(a));
+                for &e in &sorted_edges {
+                    match merge(cur_st, 5 - e, 5) {
+                        Ok((new_st, closed)) => { cur_st = new_st; if closed { path_closed = true; } },
+                        Err(()) => { ok = false; break; }
+                    }
+                }
+                if !ok { return; }
+                if path_closed && i != 4 * n - 1 { return; }
+                if i >= 5 && cur_st[0] != State::C { return; }
+                
+                let new_st = [cur_st[1], cur_st[2], cur_st[3], cur_st[4], cur_st[5]];
+                
+                let c_val = c as i64;
+                let n_val = n as i64;
+                let a_val = input.a[rr][cc] as i64;
+                
+                let cell_cost_val = match cur_st[5] {
+                    State::S => (2 * c_val + 1) * a_val,
+                    State::G => (4 * n_val - 2 * c_val) * a_val,
+                    _ => (2 * n_val) * a_val,
+                };
+                let new_cost = cost + cell_cost_val;
+                
+                if let Some(&(existing_cost, _, _)) = next_dp.get(&new_st) {
+                    if new_cost > existing_cost { next_dp.insert(new_st, (new_cost, Some(st), sorted_edges.to_vec())); }
+                } else { next_dp.insert(new_st, (new_cost, Some(st), sorted_edges.to_vec())); }
+            };
+            
+            try_edges(&[]);
+            for &e1 in &valid_offsets { try_edges(&[e1]); }
+            if init_state == State::E {
+                for j1 in 0..valid_offsets.len() {
+                    for j2 in j1+1..valid_offsets.len() { try_edges(&[valid_offsets[j1], valid_offsets[j2]]); }
+                }
+            }
+        }
+        dp_steps.push(next_dp);
+    }
+    
+    let end_st = [State::C, State::C, State::C, State::C, State::C];
+    let mut current_st = end_st;
+    let mut all_edges = Vec::new();
+    for i in (0..4 * n).rev() {
+        let &(_, prev_st_opt, ref edges) = dp_steps[i + 1].get(&current_st).unwrap();
+        for &e in edges { all_edges.push((i, i - e)); }
+        if let Some(prev) = prev_st_opt { current_st = prev; }
+    }
+    
+    let mut adj = vec![vec![]; 4 * n];
+    for &(u, v) in &all_edges { adj[u].push(v); adj[v].push(u); }
+    
+    let mut path = Vec::with_capacity(4 * n);
+    let mut curr = 0; let mut prev = usize::MAX;
+    loop {
+        let rr = 4 * g + curr % 4; let cc = curr / 4;
+        path.push((rr, cc));
+        if curr == 3 { break; }
+        let nxt = if adj[curr][0] != prev { adj[curr][0] } else { adj[curr][1] };
+        prev = curr; curr = nxt;
+    }
+    path
 }
 
 fn solve(rng: &mut SmallRng, start_time: Instant, input: &Input) {
@@ -42,195 +196,10 @@ fn solve(rng: &mut SmallRng, start_time: Instant, input: &Input) {
     let mut path = Vec::with_capacity(n2);
     let mut pos = vec![vec![0; n]; n];
 
-    // DP over 66 groups of 3 rows
-    let groups = 66;
-
-    const PERMS: [[usize; 3]; 6] = [
-        [0, 1, 2], [0, 2, 1], [1, 0, 2],
-        [1, 2, 0], [2, 0, 1], [2, 1, 0]
-    ];
-    let weights = [1i64, 3, 5];
-
-    let mut seq = Vec::new();
-    for g in 0..groups {
-        let is_last = g == groups - 1;
-        if g % 2 == 0 {
-            let start_col = if g == 0 { 0 } else { 3 };
-            let end_col = if is_last { n - 1 } else { n - 4 };
-            for c in start_col..=end_col {
-                seq.push((g, c));
-            }
-        } else {
-            let start_col = if g == 0 { n - 1 } else { n - 4 };
-            let end_col = if is_last { 0 } else { 3 };
-            let mut c = start_col;
-            loop {
-                seq.push((g, c));
-                if c == end_col { break; }
-                c -= 1;
-            }
-        }
+    for g in 0..(n / 4) {
+        let group_path = build_group_path(input, g);
+        path.extend(group_path);
     }
-
-    let steps = seq.len();
-    let mut dp = vec![[-1e18 as i64; 6]; steps];
-    let mut parent = vec![[usize::MAX; 6]; steps];
-
-    let (g0, c0) = seq[0];
-    for i in 0..6 {
-        let r1 = PERMS[i][1];
-        let r2 = PERMS[i][2];
-        if r1.abs_diff(r2) <= 1 {
-            let mut cost = 0;
-            for p in 0..3 {
-                cost += weights[p] * input.a[3 * g0 + PERMS[i][p]][c0] as i64;
-            }
-            dp[0][i] = cost;
-        }
-    }
-
-    fn get_right_turn_cells(r0: usize, c0: usize, layer: usize) -> Vec<(usize, usize)> {
-        match layer {
-            0 => vec![(r0+2, c0), (r0+3, c0)],
-            1 => vec![(r0+1, c0), (r0+1, c0+1), (r0+2, c0+1), (r0+3, c0+1), (r0+4, c0+1), (r0+4, c0)],
-            2 => vec![(r0, c0), (r0, c0+1), (r0, c0+2), (r0+1, c0+2), (r0+2, c0+2), (r0+3, c0+2), (r0+4, c0+2), (r0+5, c0+2), (r0+5, c0+1), (r0+5, c0)],
-            _ => unreachable!(),
-        }
-    }
-
-    fn get_left_turn_cells(r0: usize, layer: usize) -> Vec<(usize, usize)> {
-        match layer {
-            0 => vec![(r0+2, 2), (r0+3, 2)],
-            1 => vec![(r0+1, 2), (r0+1, 1), (r0+2, 1), (r0+3, 1), (r0+4, 1), (r0+4, 2)],
-            2 => vec![(r0, 2), (r0, 1), (r0, 0), (r0+1, 0), (r0+2, 0), (r0+3, 0), (r0+4, 0), (r0+5, 0), (r0+5, 1), (r0+5, 2)],
-            _ => unreachable!(),
-        }
-    }
-
-    for step in 1..steps {
-        let (g, c) = seq[step];
-        let (prev_g, _prev_c) = seq[step - 1];
-
-        if g == prev_g {
-            for curr in 0..6 {
-                for prev in 0..6 {
-                    if dp[step - 1][prev] < 0 { continue; }
-                    let mut valid = true;
-                    for p in 0..3 {
-                        if PERMS[curr][p].abs_diff(PERMS[prev][p]) > 1 {
-                            valid = false;
-                            break;
-                        }
-                    }
-                    if valid {
-                        let mut cell_cost = 0;
-                        for p in 0..3 {
-                            cell_cost += weights[p] * input.a[3 * g + PERMS[curr][p]][c] as i64;
-                        }
-                        let cand = dp[step - 1][prev] + cell_cost;
-                        if cand > dp[step][curr] {
-                            dp[step][curr] = cand;
-                            parent[step][curr] = prev;
-                        }
-                    }
-                }
-            }
-        } else {
-            for prev in 0..6 {
-                if dp[step - 1][prev] < 0 { continue; }
-                let mut curr = 0;
-                for i in 0..6 {
-                    if PERMS[i] == [2 - PERMS[prev][0], 2 - PERMS[prev][1], 2 - PERMS[prev][2]] {
-                        curr = i;
-                        break;
-                    }
-                }
-
-                let is_right = prev_g % 2 == 0;
-                let mut turn_cost = 0;
-                for p in 0..3 {
-                    let layer = 2 - PERMS[prev][p];
-                    let cells = if is_right {
-                        get_right_turn_cells(3 * prev_g, n - 3, layer)
-                    } else {
-                        get_left_turn_cells(3 * prev_g, layer)
-                    };
-                    for &(tr, tc) in &cells {
-                        turn_cost += weights[p] * input.a[tr][tc] as i64;
-                    }
-                }
-
-                let mut cell_cost = 0;
-                for p in 0..3 {
-                    cell_cost += weights[p] * input.a[3 * g + PERMS[curr][p]][c] as i64;
-                }
-
-                let cand = dp[step - 1][prev] + turn_cost + cell_cost;
-                if cand > dp[step][curr] {
-                    dp[step][curr] = cand;
-                    parent[step][curr] = prev;
-                }
-            }
-        }
-    }
-
-    let mut last_s = 0;
-    let mut best_val = -1e18 as i64;
-    for i in 0..6 {
-        if PERMS[i][2] == 2 {
-            if dp[steps - 1][i] > best_val {
-                best_val = dp[steps - 1][i];
-                last_s = i;
-            }
-        }
-    }
-
-    let mut best_seq = vec![0; steps];
-    let mut curr_s = last_s;
-    for step in (0..steps).rev() {
-        best_seq[step] = curr_s;
-        if step > 0 {
-            curr_s = parent[step][curr_s];
-        }
-    }
-
-    let mut p1 = Vec::new();
-    let mut p2 = Vec::new();
-    let mut p3 = Vec::new();
-
-    for step in 0..steps {
-        let (g, c) = seq[step];
-        let s = best_seq[step];
-
-        if step > 0 && seq[step].0 != seq[step - 1].0 {
-            let prev_g = seq[step - 1].0;
-            let prev_s = best_seq[step - 1];
-            let is_right = prev_g % 2 == 0;
-            
-            for p in 0..3 {
-                let layer = 2 - PERMS[prev_s][p];
-                let cells = if is_right {
-                    get_right_turn_cells(3 * prev_g, n - 3, layer)
-                } else {
-                    get_left_turn_cells(3 * prev_g, layer)
-                };
-                let target = if p == 0 { &mut p1 } else if p == 1 { &mut p2 } else { &mut p3 };
-                target.extend(cells);
-            }
-        }
-
-        p1.push((3 * g + PERMS[s][0], c));
-        p2.push((3 * g + PERMS[s][1], c));
-        p3.push((3 * g + PERMS[s][2], c));
-    }
-
-    p2.reverse();
-    for c in 0..n { p3.push((198, c)); }
-    for c in (0..n).rev() { p3.push((199, c)); }
-
-    path.extend(p1);
-    path.extend(p2);
-    path.extend(p3);
 
     for (k, &(x, y)) in path.iter().enumerate() {
         pos[x][y] = k;
@@ -307,7 +276,6 @@ fn solve(rng: &mut SmallRng, start_time: Instant, input: &Input) {
                         
                         if current_score > best_score {
                             best_score = current_score;
-                            // Only copy if it is a new global best
                             best_path.copy_from_slice(&path);
                         }
                     }
