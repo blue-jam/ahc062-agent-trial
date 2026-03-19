@@ -42,114 +42,195 @@ fn solve(rng: &mut SmallRng, start_time: Instant, input: &Input) {
     let mut path = Vec::with_capacity(n2);
     let mut pos = vec![vec![0; n]; n];
 
-    let mut forward_path = Vec::with_capacity(n2 / 2);
-    let mut backward_path = Vec::with_capacity(n2 / 2);
+    // DP over 66 groups of 3 rows
+    let groups = 66;
 
-    for k in 0..n / 2 {
-        let r0 = 2 * k;
-        let r1 = 2 * k + 1;
+    const PERMS: [[usize; 3]; 6] = [
+        [0, 1, 2], [0, 2, 1], [1, 0, 2],
+        [1, 2, 0], [2, 0, 1], [2, 1, 0]
+    ];
+    let weights = [1i64, 3, 5];
 
-        if k % 2 == 0 {
-            // Even pair: Left to Right
-            
-            // 1. Left Edge (Start of Even pair) (cols 0, 1)
-            let c0 = 1;
-            let c1 = 0;
-            let avg_a = (input.a[r0][c1] + input.a[r1][c1] + input.a[r1][c0]) as f64 / 3.0;
-            let b_val = input.a[r0][c0] as f64;
-            if avg_a < b_val {
-                forward_path.push((r0, c1));
-                forward_path.push((r1, c1));
-                forward_path.push((r1, c0));
-                backward_path.push((r0, c0));
-            } else {
-                forward_path.push((r0, c0));
-                backward_path.push((r0, c1));
-                backward_path.push((r1, c1));
-                backward_path.push((r1, c0));
+    let mut seq = Vec::new();
+    for g in 0..groups {
+        let is_last = g == groups - 1;
+        if g % 2 == 0 {
+            let start_col = if g == 0 { 0 } else { 3 };
+            let end_col = if is_last { n - 1 } else { n - 4 };
+            for c in start_col..=end_col {
+                seq.push((g, c));
             }
-
-            // 2. Inner cols (cols 2 to n-3)
-            for c in 2..n - 2 {
-                if input.a[r0][c] < input.a[r1][c] {
-                    forward_path.push((r0, c));
-                    backward_path.push((r1, c));
-                } else {
-                    forward_path.push((r1, c));
-                    backward_path.push((r0, c));
-                }
-            }
-            
-            // 3. Right Edge (End of Even pair) (cols n-2, n-1)
-            let c0 = n - 2;
-            let c1 = n - 1;
-            let avg_a = (input.a[r0][c0] + input.a[r0][c1] + input.a[r1][c1]) as f64 / 3.0;
-            let b_val = input.a[r1][c0] as f64;
-            if avg_a < b_val {
-                forward_path.push((r0, c0));
-                forward_path.push((r0, c1));
-                forward_path.push((r1, c1));
-                backward_path.push((r1, c0));
-            } else {
-                forward_path.push((r1, c0));
-                backward_path.push((r0, c0));
-                backward_path.push((r0, c1));
-                backward_path.push((r1, c1));
-            }
-
         } else {
-            // Odd pair: Right to Left
-            
-            // 1. Right Edge (Start of Odd pair) (cols n-2, n-1)
-            let c0 = n - 2;
-            let c1 = n - 1;
-            let avg_a = (input.a[r0][c1] + input.a[r1][c1] + input.a[r1][c0]) as f64 / 3.0;
-            let b_val = input.a[r0][c0] as f64;
-            if avg_a < b_val {
-                forward_path.push((r0, c1));
-                forward_path.push((r1, c1));
-                forward_path.push((r1, c0));
-                backward_path.push((r0, c0));
-            } else {
-                forward_path.push((r0, c0));
-                backward_path.push((r0, c1));
-                backward_path.push((r1, c1));
-                backward_path.push((r1, c0));
-            }
-
-            // 2. Inner cols (cols n-3 down to 2)
-            for c in (2..n - 2).rev() {
-                if input.a[r0][c] < input.a[r1][c] {
-                    forward_path.push((r0, c));
-                    backward_path.push((r1, c));
-                } else {
-                    forward_path.push((r1, c));
-                    backward_path.push((r0, c));
-                }
-            }
-
-            // 3. Left Edge (End of Odd pair) (cols 0, 1)
-            let c0 = 1;
-            let c1 = 0;
-            let avg_a = (input.a[r0][c0] + input.a[r0][c1] + input.a[r1][c1]) as f64 / 3.0;
-            let b_val = input.a[r1][c0] as f64;
-            if avg_a < b_val {
-                forward_path.push((r0, c0));
-                forward_path.push((r0, c1));
-                forward_path.push((r1, c1));
-                backward_path.push((r1, c0));
-            } else {
-                forward_path.push((r1, c0));
-                backward_path.push((r0, c0));
-                backward_path.push((r0, c1));
-                backward_path.push((r1, c1));
+            let start_col = if g == 0 { n - 1 } else { n - 4 };
+            let end_col = if is_last { 0 } else { 3 };
+            let mut c = start_col;
+            loop {
+                seq.push((g, c));
+                if c == end_col { break; }
+                c -= 1;
             }
         }
     }
 
-    backward_path.reverse();
-    path.extend(forward_path);
-    path.extend(backward_path);
+    let steps = seq.len();
+    let mut dp = vec![[-1e18 as i64; 6]; steps];
+    let mut parent = vec![[usize::MAX; 6]; steps];
+
+    let (g0, c0) = seq[0];
+    for i in 0..6 {
+        let r1 = PERMS[i][1];
+        let r2 = PERMS[i][2];
+        if r1.abs_diff(r2) <= 1 {
+            let mut cost = 0;
+            for p in 0..3 {
+                cost += weights[p] * input.a[3 * g0 + PERMS[i][p]][c0] as i64;
+            }
+            dp[0][i] = cost;
+        }
+    }
+
+    fn get_right_turn_cells(r0: usize, c0: usize, layer: usize) -> Vec<(usize, usize)> {
+        match layer {
+            0 => vec![(r0+2, c0), (r0+3, c0)],
+            1 => vec![(r0+1, c0), (r0+1, c0+1), (r0+2, c0+1), (r0+3, c0+1), (r0+4, c0+1), (r0+4, c0)],
+            2 => vec![(r0, c0), (r0, c0+1), (r0, c0+2), (r0+1, c0+2), (r0+2, c0+2), (r0+3, c0+2), (r0+4, c0+2), (r0+5, c0+2), (r0+5, c0+1), (r0+5, c0)],
+            _ => unreachable!(),
+        }
+    }
+
+    fn get_left_turn_cells(r0: usize, layer: usize) -> Vec<(usize, usize)> {
+        match layer {
+            0 => vec![(r0+2, 2), (r0+3, 2)],
+            1 => vec![(r0+1, 2), (r0+1, 1), (r0+2, 1), (r0+3, 1), (r0+4, 1), (r0+4, 2)],
+            2 => vec![(r0, 2), (r0, 1), (r0, 0), (r0+1, 0), (r0+2, 0), (r0+3, 0), (r0+4, 0), (r0+5, 0), (r0+5, 1), (r0+5, 2)],
+            _ => unreachable!(),
+        }
+    }
+
+    for step in 1..steps {
+        let (g, c) = seq[step];
+        let (prev_g, _prev_c) = seq[step - 1];
+
+        if g == prev_g {
+            for curr in 0..6 {
+                for prev in 0..6 {
+                    if dp[step - 1][prev] < 0 { continue; }
+                    let mut valid = true;
+                    for p in 0..3 {
+                        if PERMS[curr][p].abs_diff(PERMS[prev][p]) > 1 {
+                            valid = false;
+                            break;
+                        }
+                    }
+                    if valid {
+                        let mut cell_cost = 0;
+                        for p in 0..3 {
+                            cell_cost += weights[p] * input.a[3 * g + PERMS[curr][p]][c] as i64;
+                        }
+                        let cand = dp[step - 1][prev] + cell_cost;
+                        if cand > dp[step][curr] {
+                            dp[step][curr] = cand;
+                            parent[step][curr] = prev;
+                        }
+                    }
+                }
+            }
+        } else {
+            for prev in 0..6 {
+                if dp[step - 1][prev] < 0 { continue; }
+                let mut curr = 0;
+                for i in 0..6 {
+                    if PERMS[i] == [2 - PERMS[prev][0], 2 - PERMS[prev][1], 2 - PERMS[prev][2]] {
+                        curr = i;
+                        break;
+                    }
+                }
+
+                let is_right = prev_g % 2 == 0;
+                let mut turn_cost = 0;
+                for p in 0..3 {
+                    let layer = 2 - PERMS[prev][p];
+                    let cells = if is_right {
+                        get_right_turn_cells(3 * prev_g, n - 3, layer)
+                    } else {
+                        get_left_turn_cells(3 * prev_g, layer)
+                    };
+                    for &(tr, tc) in &cells {
+                        turn_cost += weights[p] * input.a[tr][tc] as i64;
+                    }
+                }
+
+                let mut cell_cost = 0;
+                for p in 0..3 {
+                    cell_cost += weights[p] * input.a[3 * g + PERMS[curr][p]][c] as i64;
+                }
+
+                let cand = dp[step - 1][prev] + turn_cost + cell_cost;
+                if cand > dp[step][curr] {
+                    dp[step][curr] = cand;
+                    parent[step][curr] = prev;
+                }
+            }
+        }
+    }
+
+    let mut last_s = 0;
+    let mut best_val = -1e18 as i64;
+    for i in 0..6 {
+        if PERMS[i][2] == 2 {
+            if dp[steps - 1][i] > best_val {
+                best_val = dp[steps - 1][i];
+                last_s = i;
+            }
+        }
+    }
+
+    let mut best_seq = vec![0; steps];
+    let mut curr_s = last_s;
+    for step in (0..steps).rev() {
+        best_seq[step] = curr_s;
+        if step > 0 {
+            curr_s = parent[step][curr_s];
+        }
+    }
+
+    let mut p1 = Vec::new();
+    let mut p2 = Vec::new();
+    let mut p3 = Vec::new();
+
+    for step in 0..steps {
+        let (g, c) = seq[step];
+        let s = best_seq[step];
+
+        if step > 0 && seq[step].0 != seq[step - 1].0 {
+            let prev_g = seq[step - 1].0;
+            let prev_s = best_seq[step - 1];
+            let is_right = prev_g % 2 == 0;
+            
+            for p in 0..3 {
+                let layer = 2 - PERMS[prev_s][p];
+                let cells = if is_right {
+                    get_right_turn_cells(3 * prev_g, n - 3, layer)
+                } else {
+                    get_left_turn_cells(3 * prev_g, layer)
+                };
+                let target = if p == 0 { &mut p1 } else if p == 1 { &mut p2 } else { &mut p3 };
+                target.extend(cells);
+            }
+        }
+
+        p1.push((3 * g + PERMS[s][0], c));
+        p2.push((3 * g + PERMS[s][1], c));
+        p3.push((3 * g + PERMS[s][2], c));
+    }
+
+    p2.reverse();
+    for c in 0..n { p3.push((198, c)); }
+    for c in (0..n).rev() { p3.push((199, c)); }
+
+    path.extend(p1);
+    path.extend(p2);
+    path.extend(p3);
 
     for (k, &(x, y)) in path.iter().enumerate() {
         pos[x][y] = k;
