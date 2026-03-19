@@ -20,6 +20,62 @@ fn is_king_adj(a: usize, b: usize, n: usize) -> bool {
     (a / n).abs_diff(b / n) <= 1 && (a % n).abs_diff(b % n) <= 1 && a != b
 }
 
+/// Build a 2-row paired zigzag round-trip path.
+///
+/// For each row pair (r, r+1), we go from left to right with one cell per column
+/// ("outbound"), then return right to left with the other row cells ("inbound").
+/// Outbound prefers lower-weight cells so higher-weight cells are naturally delayed.
+///
+/// At the turning side (right edge), columns (n-2, n-1) use a special AA/BA rule:
+/// compare average of outer 3 cells A with inner 1 cell B, and send the lower one
+/// to outbound.
+fn build_paired_zigzag_path(n: usize, a_flat: &[i64]) -> Vec<usize> {
+    let mut path = Vec::with_capacity(n * n);
+
+    let idx = |r: usize, c: usize| -> usize { r * n + c };
+
+    for r in (0..n).step_by(2) {
+        let r0 = r;
+        let r1 = r + 1;
+
+        // go_top[c] == true  => outbound uses (r0, c)
+        // go_top[c] == false => outbound uses (r1, c)
+        let mut go_top = vec![true; n];
+
+        // Keep pair-connection always feasible at left edge.
+        go_top[0] = true;
+
+        for c in 1..n {
+            go_top[c] = a_flat[idx(r0, c)] <= a_flat[idx(r1, c)];
+        }
+
+        // Right-edge 2-column special handling:
+        //   A A
+        //   B A
+        // Compare avg(A) and B; lower one should be on outbound.
+        if n >= 2 {
+            let a_outer_sum = a_flat[idx(r0, n - 2)] + a_flat[idx(r0, n - 1)] + a_flat[idx(r1, n - 1)];
+            let b_inner = a_flat[idx(r1, n - 2)];
+            // 3 * B < sum(A)  <=> B < avg(A)
+            go_top[n - 2] = 3 * b_inner >= a_outer_sum;
+        }
+
+        // Outbound: left -> right.
+        for c in 0..n {
+            let rr = if go_top[c] { r0 } else { r1 };
+            path.push(idx(rr, c));
+        }
+
+        // Inbound: right -> left (the other row cell of each column).
+        for c in (0..n).rev() {
+            let rr = if go_top[c] { r1 } else { r0 };
+            path.push(idx(rr, c));
+        }
+    }
+
+    path
+}
+
 /// King's Tour solver: boustrophedon initialization + SA with 2-opt and or-opt.
 fn solve(n: usize, a: Vec<Vec<i64>>) {
     let nn = n * n;
@@ -37,28 +93,17 @@ fn solve(n: usize, a: Vec<Vec<i64>>) {
         (1, 1),
     ];
 
-    // Build boustrophedon (snake) initial path: row i alternates direction.
-    let mut path: Vec<usize> = Vec::with_capacity(nn);
-    for i in 0..n {
-        if i % 2 == 0 {
-            for j in 0..n {
-                path.push(i * n + j);
-            }
-        } else {
-            for j in (0..n).rev() {
-                path.push(i * n + j);
-            }
-        }
-    }
+    // Flatten A for cache-friendly access.
+    let a_flat: Vec<i64> = (0..n).flat_map(|r| a[r].iter().copied()).collect();
+
+    // Build 2-row paired zigzag round-trip initial path.
+    let mut path: Vec<usize> = build_paired_zigzag_path(n, &a_flat);
 
     // pos[cell] = current position of cell in path (inverse mapping).
     let mut pos = vec![0usize; nn];
     for (k, &cell) in path.iter().enumerate() {
         pos[cell] = k;
     }
-
-    // Flatten A for cache-friendly access.
-    let a_flat: Vec<i64> = (0..n).flat_map(|r| a[r].iter().copied()).collect();
 
     let mut score: i64 = path
         .iter()
