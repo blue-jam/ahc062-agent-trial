@@ -45,7 +45,7 @@ $compile
 if [ -z "$stdo" ]; then
   time $run < "$input" > "$output"
 else
-  time $run < "$input"
+  time $run < "$input" | tee "$output"
 fi
 
 echo >&2
@@ -64,5 +64,5 @@ fi
 # Visualize the output
 vis="cargo run -r --bin vis"
 pushd tools
-$vis "$input" "$output"
+$vis "../$input" "../$output"
 popd
